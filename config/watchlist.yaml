@@ -1,0 +1,19 @@
+market:
+  # Choose symbols available in Kotak Neo NSE cash and F&O scrip masters.
+  underlyings:
+    - RELIANCE
+    - HDFCBANK
+    - ICICIBANK
+    - INFY
+    - TCS
+  # Nearest available expiry. Set to a number to restrict around ATM; null subscribes all strikes.
+  strikes_each_side: null
+
+analytics:
+  # Annual continuously compounded risk-free rate used by the Black-Scholes estimate.
+  risk_free_rate: 0.06
+  # ATR period in one-minute bars; it will be unavailable until enough bars accumulate.
+  history_bars: 14
+
+storage:
+  sqlite_path: data/market.db

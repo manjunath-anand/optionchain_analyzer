@@ -1,0 +1,10 @@
+services:
+  optionchain-analyzer:
+    build: .
+    env_file:
+      - .env
+    environment:
+      DATABASE_PATH: /data/market.db
+    volumes:
+      - ./data:/data
+    restart: unless-stopped

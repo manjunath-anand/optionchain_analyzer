@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kotak-neo-optionchain-analyzer"
+version = "0.1.0"
+description = "Live option-chain analytics using Kotak Neo market data"
+requires-python = ">=3.10,<3.14"
+dependencies = [
+    "neo_api_client @ git+https://github.com/Kotak-Neo/Kotak-neo-api-v2.git@v2.2.0",
+    "python-dotenv>=1.0,<2",
+    "PyYAML>=6.0,<7",
+    "requests>=2.31,<3",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
