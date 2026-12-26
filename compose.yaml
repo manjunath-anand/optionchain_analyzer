@@ -8,3 +8,22 @@ services:
     volumes:
       - ./data:/data
     restart: unless-stopped
+  optionchain-dashboard:
+    build: .
+    command:
+      - python
+      - -m
+      - streamlit
+      - run
+      - src/optionchain_analyzer/dashboard.py
+      - --server.address=0.0.0.0
+      - --server.port=8501
+    ports:
+      - "8501:8501"
+    environment:
+      DATABASE_PATH: /data/market.db
+    volumes:
+      - ./data:/data
+    depends_on:
+      - optionchain-analyzer
+    restart: unless-stopped

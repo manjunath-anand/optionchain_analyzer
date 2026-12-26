@@ -6,6 +6,8 @@ market:
     - ICICIBANK
     - INFY
     - TCS
+  # Market-wide direction shown alongside each selected underlying.
+  benchmark_symbol: NIFTY 50
   # Nearest available expiry. Set to a number to restrict around ATM; null subscribes all strikes.
   strikes_each_side: null
 

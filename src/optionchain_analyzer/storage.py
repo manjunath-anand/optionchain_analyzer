@@ -5,6 +5,8 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+from .instruments import Instrument
+
 
 class SQLiteStore:
     def __init__(self, path: str):
@@ -27,6 +29,50 @@ class SQLiteStore:
                 underlying TEXT NOT NULL,
                 payload TEXT NOT NULL
             )"""
+        )
+        self.connection.execute(
+            """CREATE TABLE IF NOT EXISTS instruments (
+                token TEXT PRIMARY KEY,
+                kind TEXT NOT NULL,
+                underlying TEXT NOT NULL,
+                trading_symbol TEXT NOT NULL,
+                expiry TEXT,
+                strike REAL,
+                option_type TEXT
+            )"""
+        )
+        self.connection.execute(
+            "CREATE INDEX IF NOT EXISTS ticks_token_received_at ON ticks (instrument_token, received_at)"
+        )
+        self.connection.execute(
+            "CREATE INDEX IF NOT EXISTS snapshots_underlying_timestamp ON snapshots (underlying, timestamp)"
+        )
+        self.connection.commit()
+
+    def save_instruments(self, instruments: list[Instrument]) -> None:
+        self.connection.executemany(
+            """INSERT INTO instruments
+                (token, kind, underlying, trading_symbol, expiry, strike, option_type)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(token) DO UPDATE SET
+                    kind=excluded.kind,
+                    underlying=excluded.underlying,
+                    trading_symbol=excluded.trading_symbol,
+                    expiry=excluded.expiry,
+                    strike=excluded.strike,
+                    option_type=excluded.option_type""",
+            [
+                (
+                    item.token,
+                    item.kind,
+                    item.underlying,
+                    item.trading_symbol,
+                    item.expiry.isoformat() if item.expiry else None,
+                    item.strike,
+                    item.option_type,
+                )
+                for item in instruments
+            ],
         )
         self.connection.commit()
 

@@ -22,6 +22,8 @@ class Settings:
     risk_free_rate: float
     history_bars: int
     db_path: str
+    print_snapshots: bool = False
+    benchmark_symbol: str = "NIFTY 50"
 
 
 def load_settings(config_path: str = "config/watchlist.yaml") -> Settings:
@@ -52,6 +54,9 @@ def load_settings(config_path: str = "config/watchlist.yaml") -> Settings:
         risk_free_rate=float(analytics.get("risk_free_rate", 0.06)),
         history_bars=int(analytics.get("history_bars", 14)),
         db_path=os.getenv("DATABASE_PATH", str(raw.get("storage", {}).get("sqlite_path", "data/market.db"))),
+        print_snapshots=os.getenv("PRINT_SNAPSHOTS", "false").strip().lower()
+        in {"1", "true", "yes", "on"},
+        benchmark_symbol=str(market.get("benchmark_symbol", "NIFTY 50")).strip().upper(),
     )
 
 
