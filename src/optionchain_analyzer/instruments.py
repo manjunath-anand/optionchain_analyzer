@@ -281,6 +281,73 @@ def resolve_option_instruments(
     return instruments
 
 
+def resolve_future_instruments(
+    rows: Iterable[dict[str, str]],
+    requested_symbols: list[str],
+    today: date | None = None,
+) -> list[Instrument]:
+    today = today or date.today()
+    requested = {_key(symbol).upper(): symbol.upper() for symbol in requested_symbols}
+    candidates: dict[str, list[tuple[date, str, str]]] = {
+        symbol: [] for symbol in requested
+    }
+
+    for row in rows:
+        name = _underlying_name(row)
+        if name not in candidates:
+            continue
+        instrument_type = _value(row, "pInstType", "instrument_type", "instrumenttype").upper()
+        if not instrument_type.startswith("FUT"):
+            continue
+        expiry = _option_expiry(row)
+        token = _value(row, "pSymbol", "instrument_token", "token", "pScripRefKey")
+        trading_symbol = _value(row, "pTrdSymbol", "trading_symbol", "tradingsymbol")
+        if expiry and expiry >= today and token:
+            candidates[name].append((expiry, token, trading_symbol))
+
+    instruments = []
+    for name, underlying in requested.items():
+        contracts = candidates[name]
+        if not contracts:
+            raise ValueError(f"No future-dated NSE FO futures found for {underlying}")
+        expiry, token, trading_symbol = min(contracts, key=lambda contract: contract[0])
+        instruments.append(
+            Instrument(
+                token=token,
+                exchange_segment="nse_fo",
+                trading_symbol=trading_symbol or underlying,
+                underlying=underlying,
+                kind="future",
+                expiry=expiry,
+            )
+        )
+    return instruments
+
+
+def resolve_benchmark_instrument(
+    rows: Iterable[dict[str, str]], benchmark_symbol: str
+) -> Instrument:
+    requested = _key(benchmark_symbol).upper()
+    for row in rows:
+        name = _key(_value(row, "pSymbolName", "symbol_name", "underlying", "symbol")).upper()
+        trading_symbol = _value(row, "pTrdSymbol", "trading_symbol", "tradingsymbol")
+        instrument_type = _value(row, "pInstType", "instrument_type", "instrumenttype").upper()
+        if requested not in {name, _key(trading_symbol).upper()}:
+            continue
+        if instrument_type and instrument_type not in {"INDEX", "INDICES", "IDX"}:
+            continue
+        token = _value(row, "pSymbol", "instrument_token", "token", "pScripRefKey")
+        if token:
+            return Instrument(
+                token=token,
+                exchange_segment="nse_cm",
+                trading_symbol=trading_symbol or benchmark_symbol,
+                underlying=benchmark_symbol,
+                kind="benchmark",
+            )
+    raise ValueError(f"Could not resolve NSE cash benchmark instrument for: {benchmark_symbol}")
+
+
 def extract_records(payload: Any) -> list[dict[str, Any]]:
     if isinstance(payload, str):
         try:

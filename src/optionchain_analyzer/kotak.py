@@ -20,6 +20,8 @@ from .instruments import (
     Instrument,
     extract_ltp,
     parse_scrip_csv,
+    resolve_benchmark_instrument,
+    resolve_future_instruments,
     resolve_option_instruments,
     resolve_spot_instruments,
 )
@@ -156,7 +158,9 @@ class KotakMarketData:
             self.settings.underlyings,
             self.settings.strike_count,
         )
-        return [*spots.values(), *options]
+        futures = resolve_future_instruments(fo_rows, self.settings.underlyings)
+        benchmark = resolve_benchmark_instrument(cash_rows, self.settings.benchmark_symbol)
+        return [*spots.values(), benchmark, *options, *futures]
 
     async def subscribe(
         self,

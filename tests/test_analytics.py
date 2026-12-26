@@ -1,4 +1,5 @@
 import asyncio
+import os
 import threading
 import unittest
 from datetime import date, datetime, timezone
@@ -11,13 +12,28 @@ from optionchain_analyzer.analytics import (
     implied_volatility,
     option_flow,
 )
-from optionchain_analyzer.config import Settings, validate_credentials
+from optionchain_analyzer.config import Settings, load_settings, validate_credentials
 from optionchain_analyzer.instruments import Instrument
-from optionchain_analyzer.instruments import resolve_option_instruments, resolve_spot_instruments
+from optionchain_analyzer.instruments import (
+    resolve_benchmark_instrument,
+    resolve_future_instruments,
+    resolve_option_instruments,
+    resolve_spot_instruments,
+)
 from optionchain_analyzer.kotak import KotakMarketData, current_totp
 
 
 class AnalyticsTests(unittest.TestCase):
+    def test_snapshot_printing_is_opt_in(self) -> None:
+        with (
+            patch("optionchain_analyzer.config.load_dotenv"),
+            patch.dict(os.environ, {}, clear=True),
+        ):
+            self.assertFalse(load_settings().print_snapshots)
+
+        with patch.dict(os.environ, {"PRINT_SNAPSHOTS": "true"}):
+            self.assertTrue(load_settings().print_snapshots)
+
     def test_current_totp_generates_six_digit_code_from_unpadded_base32_secret(self) -> None:
         with patch("optionchain_analyzer.kotak.time.time", return_value=59):
             self.assertEqual(current_totp("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"), "287082")
@@ -149,7 +165,13 @@ class AnalyticsTests(unittest.TestCase):
                 "pSymbolName": "RELIANCE",
                 "pTrdSymbol": "RELIANCE-EQ",
                 "pInstType": "EQ",
-            }
+            },
+            {
+                "pSymbol": "26000",
+                "pSymbolName": "NIFTY 50",
+                "pTrdSymbol": "NIFTY 50",
+                "pInstType": "INDEX",
+            },
         ]
         option_rows = [
             {
@@ -162,6 +184,15 @@ class AnalyticsTests(unittest.TestCase):
             }
             for option_type in ("CE", "PE")
         ]
+        option_rows.append(
+            {
+                "pSymbol": "future-token",
+                "pSymbolName": "RELIANCE",
+                "pTrdSymbol": "RELIANCE-FUT",
+                "pExpiryDate": "2030-01-03",
+                "pInstType": "FUTSTK",
+            }
+        )
         with patch.object(market_data, "_master_csv", side_effect=[cash_rows, option_rows]):
             instruments = market_data.build_instruments()
 
@@ -170,7 +201,11 @@ class AnalyticsTests(unittest.TestCase):
             [{"instrument_token": "1594", "exchange_segment": "nse_cm"}],
         )
         self.assertEqual(market_data.client.quote_type, "ltp")
-        self.assertEqual(len(instruments), 3)
+        self.assertEqual(len(instruments), 5)
+        self.assertEqual(
+            {(item.kind, item.underlying) for item in instruments if item.kind in {"future", "benchmark"}},
+            {("future", "RELIANCE"), ("benchmark", "NIFTY 50")},
+        )
 
     def test_subscribe_uses_async_sfeed_and_maps_market_fields(self) -> None:
         stopped = threading.Event()
@@ -271,8 +306,64 @@ class AnalyticsTests(unittest.TestCase):
         snapshot = analyzer.snapshot("RELIANCE")
         self.assertEqual(snapshot["oi_summary"]["call_oi"], 550)
         self.assertEqual(snapshot["options"][0]["oi_change"], 50)
+        self.assertAlmostEqual(snapshot["options"][0]["premium_change"], 0.2)
         self.assertEqual(snapshot["options"][0]["premium_direction"], "rising")
         self.assertEqual(snapshot["options"][0]["oi_concentration_percent"], 100)
+
+    def test_analyzer_includes_nearest_future_and_benchmark_changes(self) -> None:
+        instruments = [
+            Instrument("spot", "nse_cm", "RELIANCE", "RELIANCE", "spot"),
+            Instrument("future", "nse_fo", "RELIANCE-FUT", "RELIANCE", "future"),
+            Instrument("index", "nse_cm", "NIFTY 50", "NIFTY 50", "benchmark"),
+        ]
+        analyzer = OptionAnalyzer(instruments, 0.06, 14)
+        analyzer.process({"tk": "spot", "ltp": 100, "v": 1000})
+        analyzer.process({"tk": "future", "ltp": 101, "oi": 2000})
+        analyzer.process({"tk": "future", "ltp": 102, "oi": 2050})
+        analyzer.process({"tk": "index", "ltp": 24000})
+        analyzer.process({"tk": "index", "ltp": 24100})
+        snapshot = analyzer.process({"tk": "spot", "ltp": 101, "v": 1100})
+
+        self.assertIsNotNone(snapshot)
+        self.assertEqual(snapshot["futures"]["price"], 102)
+        self.assertEqual(snapshot["futures"]["oi_change"], 50)
+        self.assertEqual(snapshot["market_direction"]["change"], 100)
+        self.assertAlmostEqual(snapshot["market_direction"]["change_percent"], 100 / 24000 * 100)
+
+    def test_future_and_benchmark_resolvers_select_configured_live_contracts(self) -> None:
+        rows = [
+            {
+                "pSymbol": "future-later",
+                "pSymbolName": "RELIANCE",
+                "pTrdSymbol": "RELIANCE-FUT-LATER",
+                "pInstType": "FUTSTK",
+                "pExpiryDate": "2030-01-10",
+            },
+            {
+                "pSymbol": "future-nearest",
+                "pSymbolName": "RELIANCE",
+                "pTrdSymbol": "RELIANCE-FUT-NEAR",
+                "pInstType": "FUTSTK",
+                "pExpiryDate": "2030-01-03",
+            },
+        ]
+        futures = resolve_future_instruments(rows, ["RELIANCE"], today=date(2030, 1, 1))
+        benchmark = resolve_benchmark_instrument(
+            [
+                {
+                    "pSymbol": "nifty-token",
+                    "pSymbolName": "NIFTY 50",
+                    "pTrdSymbol": "NIFTY 50",
+                    "pInstType": "INDEX",
+                }
+            ],
+            "NIFTY 50",
+        )
+
+        self.assertEqual(futures[0].token, "future-nearest")
+        self.assertEqual(futures[0].kind, "future")
+        self.assertEqual(benchmark.token, "nifty-token")
+        self.assertEqual(benchmark.kind, "benchmark")
 
     def test_instrument_resolver_selects_nearest_expiry_and_atm_range(self) -> None:
         spot_rows = [

@@ -205,6 +205,15 @@ class OptionAnalyzer:
             return None
         tick["instrument_token"] = token
         tick["received_at"] = datetime.now(timezone.utc).isoformat()
+        tick["instrument_kind"] = instrument.kind
+        tick["underlying"] = instrument.underlying
+        tick["trading_symbol"] = instrument.trading_symbol
+        if instrument.expiry:
+            tick["expiry"] = instrument.expiry.isoformat()
+        if instrument.strike is not None:
+            tick["strike"] = instrument.strike
+        if instrument.option_type:
+            tick["option_type"] = instrument.option_type
         self.previous[token] = self.latest.get(token, {})
         self.latest[token] = tick
 
@@ -213,6 +222,8 @@ class OptionAnalyzer:
             price = _float(tick.get("last_traded_price"))
             if price:
                 self.spot_prices[instrument.underlying] = price
+        if instrument.kind == "benchmark":
+            return None
         return self.snapshot(instrument.underlying)
 
     def snapshot(self, underlying: str) -> dict[str, Any]:
@@ -223,7 +234,29 @@ class OptionAnalyzer:
         spot_tick = self.latest.get(spot_instrument.token, {}) if spot_instrument else {}
         spot = _float(spot_tick.get("last_traded_price"))
         previous_spot = _float(self.previous.get(spot_instrument.token, {}).get("last_traded_price")) if spot_instrument else None
-        underlying_change = (spot - previous_spot) if spot is not None and previous_spot is not None else 0.0
+        underlying_change = (
+            spot - previous_spot
+            if spot is not None and previous_spot is not None
+            else None
+        )
+        future_instrument = next(
+            (item for item in self.instruments.values() if item.kind == "future" and item.underlying == underlying),
+            None,
+        )
+        future_tick = self.latest.get(future_instrument.token, {}) if future_instrument else {}
+        previous_future = self.previous.get(future_instrument.token, {}) if future_instrument else {}
+        future_price = _float(future_tick.get("last_traded_price"))
+        previous_future_price = _float(previous_future.get("last_traded_price"))
+        future_oi = _float(future_tick.get("open_interest"))
+        previous_future_oi = _float(previous_future.get("open_interest"))
+        benchmark_instrument = next(
+            (item for item in self.instruments.values() if item.kind == "benchmark"),
+            None,
+        )
+        benchmark_tick = self.latest.get(benchmark_instrument.token, {}) if benchmark_instrument else {}
+        previous_benchmark = self.previous.get(benchmark_instrument.token, {}) if benchmark_instrument else {}
+        benchmark_price = _float(benchmark_tick.get("last_traded_price"))
+        previous_benchmark_price = _float(previous_benchmark.get("last_traded_price"))
         options = [
             item for item in self.instruments.values()
             if item.kind == "option" and item.underlying == underlying and item.token in self.latest
@@ -263,7 +296,12 @@ class OptionAnalyzer:
                 if iv and spot and item.strike
                 else None
             )
-            flow = option_flow(item.option_type or "CE", oi_change or 0, premium_change or 0, underlying_change)
+            flow = option_flow(
+                item.option_type or "CE",
+                oi_change or 0,
+                premium_change or 0,
+                underlying_change or 0,
+            )
             chain.append(
                 {
                     "symbol": item.trading_symbol,
@@ -271,6 +309,7 @@ class OptionAnalyzer:
                     "option_type": item.option_type,
                     "strike": item.strike,
                     "premium": premium,
+                    "premium_change": premium_change,
                     "premium_direction": "rising" if (premium_change or 0) > 0 else "falling" if (premium_change or 0) < 0 else "unchanged",
                     "open_interest": oi,
                     "oi_change": oi_change,
@@ -318,7 +357,35 @@ class OptionAnalyzer:
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "underlying_price": spot,
             "underlying_change": underlying_change,
+            "underlying_volume": _float(spot_tick.get("volume")),
             "price_action": state.summary(self.history_bars),
+            "futures": {
+                "symbol": future_instrument.trading_symbol if future_instrument else None,
+                "expiry": future_instrument.expiry.isoformat()
+                if future_instrument and future_instrument.expiry
+                else None,
+                "price": future_price,
+                "price_change": future_price - previous_future_price
+                if future_price is not None and previous_future_price is not None
+                else None,
+                "open_interest": future_oi,
+                "oi_change": future_oi - previous_future_oi
+                if future_oi is not None and previous_future_oi is not None
+                else None,
+                "volume": _float(future_tick.get("volume")),
+            },
+            "market_direction": {
+                "symbol": benchmark_instrument.trading_symbol if benchmark_instrument else None,
+                "price": benchmark_price,
+                "change": benchmark_price - previous_benchmark_price
+                if benchmark_price is not None and previous_benchmark_price is not None
+                else None,
+                "change_percent": (
+                    (benchmark_price / previous_benchmark_price - 1) * 100
+                    if benchmark_price is not None and previous_benchmark_price
+                    else None
+                ),
+            },
             "oi_summary": {"call_oi": call_oi, "put_oi": put_oi, "put_call_oi_ratio": put_oi / call_oi if call_oi else None},
             "support_resistance": {
                 "support": oi_level(put_support, "put_oi") if put_support else None,

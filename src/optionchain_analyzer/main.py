@@ -33,6 +33,7 @@ def run(config_path: str = "config/watchlist.yaml") -> None:
     analyzer = OptionAnalyzer(instruments, settings.risk_free_rate, settings.history_bars)
     by_token = _instrument_map(instruments)
     store = SQLiteStore(settings.db_path)
+    store.save_instruments(instruments)
     messages: queue.Queue[Any] = queue.Queue()
     stopped = threading.Event()
     reconnect_requested = threading.Event()
@@ -102,7 +103,8 @@ def run(config_path: str = "config/watchlist.yaml") -> None:
                 store.save_tick(token, analyzer.latest[token])
                 if snapshot:
                     store.save_snapshot(snapshot)
-                    print(json.dumps(snapshot, separators=(",", ":")), flush=True)
+                    if settings.print_snapshots:
+                        print(json.dumps(snapshot, separators=(",", ":")), flush=True)
     finally:
         stopped.set()
         feed_thread.join(timeout=5)
